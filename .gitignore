@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.log
+*.log.err
+probe.txt
+exported-comps.json
+live-check.xcf
+live_check_result.txt
