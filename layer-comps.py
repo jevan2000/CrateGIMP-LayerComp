@@ -161,6 +161,7 @@ DEFAULT_PREFS = {
     "keep_above": False,
     "restore_positions": True,
     "hide_unrecorded": False,
+    "ignore_wm": True,
 }
 
 
@@ -322,6 +323,9 @@ class LayerCompsPanel(GimpUi.Dialog):
         # Behaves like a palette: no taskbar entry, stays over its image window.
         self.set_skip_taskbar_hint(True)
         self.set_skip_pager_hint(True)
+        # Tiling window managers (GlazeWM and friends) skip tool windows. Set
+        # this before the first map so the WM never tiles the panel at all.
+        self.set_type_hint(self._wm_type_hint())
         GimpUi.window_set_transient(self)
         self.add_button("_Close", Gtk.ResponseType.CLOSE)
 
@@ -426,6 +430,17 @@ class LayerCompsPanel(GimpUi.Dialog):
         self.check_on_top.connect("toggled", self._on_on_top_toggled)
         options.pack_start(self.check_on_top, False, False, 0)
 
+        self.check_ignore_wm = Gtk.CheckButton(
+            label="Ignore tiling window manager (GlazeWM)"
+        )
+        self.check_ignore_wm.set_active(bool(self.prefs.get("ignore_wm", True)))
+        self.check_ignore_wm.set_tooltip_text(
+            "Mark the panel as a tool window so GlazeWM and similar tiling "
+            "managers leave it floating instead of resizing it"
+        )
+        self.check_ignore_wm.connect("toggled", self._on_ignore_wm_toggled)
+        options.pack_start(self.check_ignore_wm, False, False, 0)
+
         self.status = Gtk.Label(xalign=0.0)
         self.status.set_line_wrap(True)
         self.status.set_margin_top(8)
@@ -441,6 +456,24 @@ class LayerCompsPanel(GimpUi.Dialog):
             self.move(saved_x, saved_y)
 
     # -- window behaviour ---------------------------------------------------
+
+    def _wm_type_hint(self):
+        if self.prefs.get("ignore_wm", True):
+            return Gdk.WindowTypeHint.UTILITY
+        return Gdk.WindowTypeHint.DIALOG
+
+    def _on_ignore_wm_toggled(self, button):
+        # Hide/show so the window manager re-evaluates the window: GlazeWM only
+        # checks manageability when a window is shown, so an already-tiled
+        # panel would otherwise stay in its tree.
+        self.hide()
+        self.set_type_hint(
+            Gdk.WindowTypeHint.UTILITY
+            if button.get_active()
+            else Gdk.WindowTypeHint.DIALOG
+        )
+        self.show_all()
+        self._save_prefs()
 
     def _on_configure(self, _widget, event):
         self._geometry = (event.x, event.y, event.width, event.height)
@@ -474,6 +507,7 @@ class LayerCompsPanel(GimpUi.Dialog):
         data["keep_above"] = self.check_on_top.get_active()
         data["restore_positions"] = self.check_positions.get_active()
         data["hide_unrecorded"] = self.check_hide.get_active()
+        data["ignore_wm"] = self.check_ignore_wm.get_active()
         save_prefs(data)
 
     # -- state --------------------------------------------------------------

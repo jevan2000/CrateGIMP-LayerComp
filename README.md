@@ -45,6 +45,8 @@ Built and verified against **GIMP 3.2.8** (libgimp ABI 3.0, Python-Fu).
   the panel.
 - **Palette behaviour** — remembers its position and size per user, optional *Keep on top of
   GIMP*, no taskbar entry.
+- **Tiling window manager friendly** — marks itself as a Windows tool window so GlazeWM and
+  similar managers leave it floating instead of resizing it (toggleable, on by default).
 - **Same-named layers are safe** — matching uses a name path plus an occurrence index, so two
   layers both called "Logo" resolve correctly.
 - **Scriptable** — nine PDB procedures, including JSON export for pipelines.
@@ -58,6 +60,29 @@ is still open. Only GIMP's own C dialogs can be dragged into a dock.
 This plug-in therefore behaves as close to a docked palette as the platform allows: it is a
 floating, non-modal window that stays with its image, remembers where you left it, can be pinned
 on top, and can be driven entirely from **Next Comp / Previous Comp** shortcuts.
+
+### Tiling window managers (GlazeWM, etc.)
+
+GlazeWM tiles every top-level window and resizes it to its tile, which fights a panel. Layer Comps
+defaults to **Ignore tiling window manager (GlazeWM)**: it marks the panel as a Windows tool window
+(`WS_EX_TOOLWINDOW`), which GlazeWM skips outright — no tiling, no forced size, no Alt+Tab or
+taskbar entry.
+
+- Untick it if you want the panel managed and tiled like a normal window.
+- If your GlazeWM version does not skip tool windows, add a window rule:
+
+  ```yaml
+  window_rules:
+    - commands: ["ignore"]
+      match:
+        - window_title: { equals: "Layer Comps" }
+          window_process: { equals: "gimp-3.2.exe" }
+  ```
+
+  Use `["set-floating"]` instead of `["ignore"]` if you still want it managed, just outside the
+  tiling layout.
+- Status bars that reserve a screen edge (Zebar, Waybar-style) change the work area, not the
+  window size; with the toggle on, the panel keeps the size you gave it.
 
 ## Install
 
@@ -115,6 +140,7 @@ Options in the panel:
 | Restore layer positions | Move layers back to the x/y offsets saved in the comp |
 | Hide layers this comp does not mention | Hide anything added after the comp was captured |
 | Keep on top of GIMP | Pin the panel above the image window, like a docked palette |
+| Ignore tiling window manager (GlazeWM) | Mark the panel as a tool window so tiling WMs do not resize it (default on) |
 
 ## Scripting (PDB)
 

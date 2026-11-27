@@ -117,7 +117,7 @@ def main():
     panel.show_all()
     panel.present()
 
-    GLib.timeout_add(300, lambda: (panel.resize(380, 700), False)[1])
+    GLib.timeout_add(300, lambda: (panel.resize(380, 740), False)[1])
 
     def capture():
         window = panel.get_window()
