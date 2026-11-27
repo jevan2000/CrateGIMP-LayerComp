@@ -145,6 +145,44 @@ class GlueTests(unittest.TestCase):
         self.assertEqual(image.layers[1].children[1].offset, (7, 8))
         self.assertFalse(image.layers[1].children[0].visible)
 
+    def test_prefs_round_trip(self):
+        import tempfile
+
+        path = os.path.join(tempfile.mkdtemp(), "prefs.json")
+        os.environ["LAYER_COMPS_PREFS"] = path
+        try:
+            plugin.save_prefs(
+                {
+                    "x": 10,
+                    "y": 20,
+                    "width": 400,
+                    "height": 500,
+                    "keep_above": True,
+                    "restore_positions": False,
+                    "hide_unrecorded": True,
+                }
+            )
+            prefs = plugin.load_prefs()
+            self.assertEqual(prefs["x"], 10)
+            self.assertEqual(prefs["width"], 400)
+            self.assertTrue(prefs["keep_above"])
+            self.assertFalse(prefs["restore_positions"])
+            self.assertTrue(prefs["hide_unrecorded"])
+        finally:
+            os.environ.pop("LAYER_COMPS_PREFS", None)
+
+    def test_prefs_defaults_when_missing(self):
+        os.environ["LAYER_COMPS_PREFS"] = os.path.join(
+            os.path.dirname(__file__), "does-not-exist.json"
+        )
+        try:
+            prefs = plugin.load_prefs()
+            self.assertEqual(prefs["width"], 340)
+            self.assertTrue(prefs["restore_positions"])
+            self.assertFalse(prefs["keep_above"])
+        finally:
+            os.environ.pop("LAYER_COMPS_PREFS", None)
+
 
 if __name__ == "__main__":
     unittest.main()

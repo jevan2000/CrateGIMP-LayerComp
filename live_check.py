@@ -12,6 +12,7 @@ image came back.  Results are printed and also written to
 buffers stdout until exit.
 """
 
+import json
 import os
 import time
 import traceback
@@ -33,11 +34,14 @@ FAILURES = []
 
 PROC_NAMES = [
     "python-fu-layer-comps",
+    "python-fu-layer-comps-window",
     "python-fu-layer-comps-create",
     "python-fu-layer-comps-apply",
     "python-fu-layer-comps-delete",
     "python-fu-layer-comps-list",
     "python-fu-layer-comps-export",
+    "python-fu-layer-comps-next",
+    "python-fu-layer-comps-prev",
 ]
 
 
@@ -131,7 +135,7 @@ def build_image():
 def main():
     pdb = Gimp.get_pdb()
     registered = [(name, pdb.lookup_procedure(name) is not None) for name in PROC_NAMES]
-    check("all six procedures registered", all(ok for _, ok in registered), registered)
+    check("all nine procedures registered", all(ok for _, ok in registered), registered)
 
     image, background, group, logo_a, logo_b = build_image()
     check("image has 2 top-level layers", len(image.get_layers()) == 2)
@@ -171,6 +175,10 @@ def main():
     check("disturbed state differs",
           logo_a.get_visible() and not group.get_visible())
 
+    result = call("python-fu-layer-comps-create", image=image, name="Alt", overwrite=True)
+    check("created Alt from disturbed state",
+          result.index(0) == Gimp.PDBStatusType.SUCCESS, result.index(0))
+
     # -- apply -----------------------------------------------------------
     result = call(
         "python-fu-layer-comps-apply",
@@ -186,6 +194,22 @@ def main():
     check("logo_b position restored", tuple(logo_b.get_offsets()[1:]) == (50, 60), logo_b.get_offsets())
     check("group visibility restored", group.get_visible() is True)
     check("background opacity restored", abs(background.get_opacity() - 1.0) < 0.001)
+
+    # -- quick flip (Next / Previous) ------------------------------------
+    result = call("python-fu-layer-comps-next", image=image)
+    check("next SUCCESS", result.index(0) == Gimp.PDBStatusType.SUCCESS, result.index(0))
+    check("next applied Alt visibility", logo_a.get_visible() is True)
+    check("next applied Alt group", group.get_visible() is False)
+    check("next applied Alt background", abs(background.get_opacity() - 0.5) < 0.001)
+
+    result = call("python-fu-layer-comps-prev", image=image)
+    check("prev SUCCESS", result.index(0) == Gimp.PDBStatusType.SUCCESS, result.index(0))
+    check("prev restored Hero", logo_a.get_visible() is False)
+    check("prev restored Hero group", group.get_visible() is True)
+
+    parasite = image.get_parasite("gimp-layer-comps")
+    active = json.loads(bytes(parasite.get_data()).decode("utf-8")).get("active")
+    check("active comp tracked", active == "Hero", active)
 
     # -- hide-unrecorded -------------------------------------------------
     extra = Gimp.Layer.new(
@@ -213,7 +237,8 @@ def main():
         check("reloaded image carries the comps parasite",
               reloaded.get_parasite("gimp-layer-comps") is not None)
         result = call("python-fu-layer-comps-list", image=reloaded)
-        check("reloaded image lists Hero", result.index(1) == '["Hero"]', result.index(1))
+        check("reloaded image lists both comps",
+              result.index(1) == '["Hero", "Alt"]', result.index(1))
         reloaded.delete()
     except Exception as exc:
         check("XCF round-trip", False, str(exc))
@@ -231,7 +256,11 @@ def main():
     result = call("python-fu-layer-comps-delete", image=image, name="Hero")
     check("delete SUCCESS", result.index(0) == Gimp.PDBStatusType.SUCCESS)
     result = call("python-fu-layer-comps-list", image=image)
-    check("list empty after delete", result.index(1) == "[]", result.index(1))
+    check("list keeps Alt after deleting Hero", result.index(1) == '["Alt"]', result.index(1))
+
+    result = call("python-fu-layer-comps-delete", image=image, name="Alt")
+    result = call("python-fu-layer-comps-list", image=image)
+    check("list empty after deleting both", result.index(1) == "[]", result.index(1))
 
 
 def run():

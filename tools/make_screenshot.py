@@ -9,6 +9,7 @@ not a running GIMP.  This is a docs tool, not part of the plug-in runtime.
 import importlib.util
 import os
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -99,6 +100,9 @@ def sample_document():
 
 def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    os.environ["LAYER_COMPS_PREFS"] = os.path.join(
+        tempfile.gettempdir(), "layer-comps-screenshot-prefs.json"
+    )
 
     spec = importlib.util.spec_from_file_location(
         "layer_comps_plugin", os.path.join(ROOT, "layer-comps.py")
@@ -113,7 +117,7 @@ def main():
     panel.show_all()
     panel.present()
 
-    GLib.timeout_add(300, lambda: (panel.resize(380, 650), False)[1])
+    GLib.timeout_add(300, lambda: (panel.resize(380, 700), False)[1])
 
     def capture():
         window = panel.get_window()

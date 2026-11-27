@@ -214,6 +214,42 @@ class DocumentTests(unittest.TestCase):
         self.assertTrue(core.remove_comp(doc, "C"))
         self.assertEqual(core.comp_names(doc), ["A", "B"])
 
+    def test_next_comp_wraps_and_tracks_active(self):
+        doc = core.new_document()
+        for name in ("A", "B", "C"):
+            core.upsert_comp(doc, {"name": name, "layers": []})
+
+        self.assertEqual(core.next_comp_name(doc, 1), "A")
+        self.assertEqual(core.next_comp_name(doc, -1), "C")
+
+        core.set_active(doc, "B")
+        self.assertEqual(core.next_comp_name(doc, 1), "C")
+        self.assertEqual(core.next_comp_name(doc, -1), "A")
+
+        core.set_active(doc, "C")
+        self.assertEqual(core.next_comp_name(doc, 1), "A")
+        self.assertEqual(core.next_comp_name(doc, -1), "B")
+
+    def test_next_comp_with_no_comps(self):
+        self.assertIsNone(core.next_comp_name(core.new_document(), 1))
+
+    def test_set_active_rejects_unknown(self):
+        doc = core.new_document()
+        self.assertFalse(core.set_active(doc, "missing"))
+        self.assertNotIn("active", doc)
+
+    def test_active_follows_rename_and_delete(self):
+        doc = core.new_document()
+        for name in ("A", "B"):
+            core.upsert_comp(doc, {"name": name, "layers": []})
+        core.set_active(doc, "A")
+
+        self.assertTrue(core.rename_comp(doc, "A", "C")[0])
+        self.assertEqual(doc["active"], "C")
+
+        self.assertTrue(core.remove_comp(doc, "C"))
+        self.assertNotIn("active", doc)
+
 
 if __name__ == "__main__":
     unittest.main()

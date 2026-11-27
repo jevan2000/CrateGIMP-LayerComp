@@ -35,21 +35,29 @@ import gi
 gi.require_version("Gimp", "3.0")
 gi.require_version("GimpUi", "3.0")
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gimp, GimpUi, GLib, GObject, Gtk, Pango  # noqa: E402
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gimp, GimpUi, GLib, GObject, Gtk, Pango  # noqa: E402
 
 import layer_comps_core as core  # noqa: E402
 
 PROC_PANEL = "python-fu-layer-comps"
+PROC_PANEL_WINDOW = "python-fu-layer-comps-window"
 PROC_CREATE = "python-fu-layer-comps-create"
 PROC_APPLY = "python-fu-layer-comps-apply"
 PROC_DELETE = "python-fu-layer-comps-delete"
 PROC_LIST = "python-fu-layer-comps-list"
 PROC_EXPORT = "python-fu-layer-comps-export"
+PROC_NEXT = "python-fu-layer-comps-next"
+PROC_PREV = "python-fu-layer-comps-prev"
 
 PLUGIN_NAME = "Layer Comps"
 AUTHOR = "Crate / Jacob"
 COPYRIGHT = "2026"
 DATE = "2026"
+
+# Panel geometry and toggles live in GIMP's user directory, so the window feels
+# like a dock and reopens where it was left.
+PREFS_FILE = "layer-comps-prefs.json"
 
 
 # ---------------------------------------------------------------------------
@@ -142,6 +150,72 @@ def _notify(config, message):
 
 
 # ---------------------------------------------------------------------------
+# Panel preferences (geometry, toggles) - makes the floating window feel docked
+# ---------------------------------------------------------------------------
+
+DEFAULT_PREFS = {
+    "x": None,
+    "y": None,
+    "width": 340,
+    "height": 460,
+    "keep_above": False,
+    "restore_positions": True,
+    "hide_unrecorded": False,
+}
+
+
+def prefs_path() -> str:
+    override = os.environ.get("LAYER_COMPS_PREFS")
+    if override:
+        return override
+    try:
+        base = Gimp.directory()
+    except Exception:
+        base = GLib.get_user_config_dir()
+    return os.path.join(base, PREFS_FILE)
+
+
+def load_prefs() -> dict:
+    prefs = dict(DEFAULT_PREFS)
+    try:
+        with open(prefs_path(), encoding="utf-8") as handle:
+            stored = json.load(handle)
+    except Exception:
+        return prefs
+    if isinstance(stored, dict):
+        for key in prefs:
+            if key in stored:
+                prefs[key] = stored[key]
+    return prefs
+
+
+def save_prefs(prefs: dict) -> None:
+    data = {key: prefs.get(key, DEFAULT_PREFS[key]) for key in DEFAULT_PREFS}
+    try:
+        path = prefs_path()
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2)
+    except Exception:
+        pass
+
+
+def _on_screen(x: int, y: int) -> bool:
+    """True if (x, y) falls inside a monitor, so a saved position is usable."""
+    display = Gdk.Display.get_default()
+    if display is None:
+        return False
+    for index in range(display.get_n_monitors()):
+        geometry = display.get_monitor(index).get_geometry()
+        if geometry.x <= x < geometry.x + geometry.width and \
+                geometry.y <= y < geometry.y + geometry.height:
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
 # Small GTK helpers
 # ---------------------------------------------------------------------------
 
@@ -224,10 +298,13 @@ class LayerCompsPanel(GimpUi.Dialog):
 
         self.image = image
         self.document = core.new_document()
+        self.prefs = load_prefs()
+        self._geometry = None
         self._build()
 
-        self.connect("response", lambda dialog, response: Gtk.main_quit())
-        self.connect("destroy", lambda widget: Gtk.main_quit())
+        self.connect("configure-event", self._on_configure)
+        self.connect("response", self._on_response)
+        self.connect("destroy", self._on_destroy)
 
         self.refresh()
 
@@ -237,7 +314,14 @@ class LayerCompsPanel(GimpUi.Dialog):
         self.set_title(PLUGIN_NAME)
         self.set_role(PROC_PANEL)
         self.set_modal(False)
-        self.set_default_size(340, 460)
+        self.set_default_size(
+            int(self.prefs.get("width") or DEFAULT_PREFS["width"]),
+            int(self.prefs.get("height") or DEFAULT_PREFS["height"]),
+        )
+        self.set_keep_above(bool(self.prefs.get("keep_above")))
+        # Behaves like a palette: no taskbar entry, stays over its image window.
+        self.set_skip_taskbar_hint(True)
+        self.set_skip_pager_hint(True)
         GimpUi.window_set_transient(self)
         self.add_button("_Close", Gtk.ResponseType.CLOSE)
 
@@ -270,6 +354,14 @@ class LayerCompsPanel(GimpUi.Dialog):
         )
         self.button_new.connect("clicked", self._on_new)
 
+        self.button_refresh = Gtk.Button(label="_Refresh")
+        self.button_refresh.set_use_underline(True)
+        self.button_refresh.set_tooltip_text(
+            "Re-read comps and the active comp from the image "
+            "(use after Next/Previous Comp)"
+        )
+        self.button_refresh.connect("clicked", lambda *_: self.refresh())
+
         self.button_update = Gtk.Button(label="_Update")
         self.button_update.set_use_underline(True)
         self.button_update.set_tooltip_text("Overwrite the selected comp with the current layer state")
@@ -289,6 +381,7 @@ class LayerCompsPanel(GimpUi.Dialog):
         self.button_down.connect("clicked", lambda *_: self._move(1))
 
         actions.attach(self.button_new, 0, 0, 2, 1)
+        actions.attach(self.button_refresh, 2, 0, 1, 1)
         actions.attach(self.button_update, 0, 1, 1, 1)
         actions.attach(self.button_rename, 1, 1, 1, 1)
         actions.attach(self.button_delete, 0, 2, 1, 1)
@@ -307,20 +400,31 @@ class LayerCompsPanel(GimpUi.Dialog):
         content.pack_start(options, False, False, 0)
 
         self.check_positions = Gtk.CheckButton(label="Restore layer positions")
-        self.check_positions.set_active(True)
+        self.check_positions.set_active(bool(self.prefs.get("restore_positions", True)))
         self.check_positions.set_tooltip_text(
             "Also move layers back to the canvas offsets saved in the comp"
         )
+        self.check_positions.connect("toggled", lambda *_: self._save_prefs())
         options.pack_start(self.check_positions, False, False, 0)
 
         self.check_hide = Gtk.CheckButton(
             label="Hide layers this comp does not mention"
         )
+        self.check_hide.set_active(bool(self.prefs.get("hide_unrecorded", False)))
         self.check_hide.set_tooltip_text(
             "Useful for client review: layers added after the comp was captured "
             "are hidden when the comp is applied"
         )
+        self.check_hide.connect("toggled", lambda *_: self._save_prefs())
         options.pack_start(self.check_hide, False, False, 0)
+
+        self.check_on_top = Gtk.CheckButton(label="Keep on top of GIMP")
+        self.check_on_top.set_active(bool(self.prefs.get("keep_above", False)))
+        self.check_on_top.set_tooltip_text(
+            "Pin the panel above the image window, like a docked palette"
+        )
+        self.check_on_top.connect("toggled", self._on_on_top_toggled)
+        options.pack_start(self.check_on_top, False, False, 0)
 
         self.status = Gtk.Label(xalign=0.0)
         self.status.set_line_wrap(True)
@@ -329,6 +433,48 @@ class LayerCompsPanel(GimpUi.Dialog):
         content.pack_start(self.status, False, False, 0)
 
         self.show_all()
+
+        saved_x = self.prefs.get("x")
+        saved_y = self.prefs.get("y")
+        if isinstance(saved_x, int) and isinstance(saved_y, int) \
+                and _on_screen(saved_x, saved_y):
+            self.move(saved_x, saved_y)
+
+    # -- window behaviour ---------------------------------------------------
+
+    def _on_configure(self, _widget, event):
+        self._geometry = (event.x, event.y, event.width, event.height)
+        return False
+
+    def _on_on_top_toggled(self, button):
+        self.set_keep_above(button.get_active())
+        self._save_prefs()
+
+    def _on_response(self, _dialog, _response):
+        self._save_prefs()
+        Gtk.main_quit()
+
+    def _on_destroy(self, _widget):
+        self._save_prefs()
+        Gtk.main_quit()
+
+    def _save_prefs(self):
+        if not hasattr(self, "check_on_top"):
+            return
+
+        geometry = self._geometry
+        if geometry is None and self.get_visible():
+            width, height = self.get_size()
+            x, y = self.get_position()
+            geometry = (x, y, width, height)
+
+        data = dict(self.prefs)
+        if geometry is not None:
+            data["x"], data["y"], data["width"], data["height"] = geometry
+        data["keep_above"] = self.check_on_top.get_active()
+        data["restore_positions"] = self.check_positions.get_active()
+        data["hide_unrecorded"] = self.check_hide.get_active()
+        save_prefs(data)
 
     # -- state --------------------------------------------------------------
 
@@ -382,7 +528,7 @@ class LayerCompsPanel(GimpUi.Dialog):
                 comp = core.find_comp(self.document, name) or {}
                 self.listbox.add(CompRow(name, len(comp.get("layers", []))))
 
-            wanted = select or self._selected_name()
+            wanted = select or self.document.get("active") or self._selected_name()
             if wanted in names:
                 for row in self.listbox.get_children():
                     if getattr(row, "comp_name", None) == wanted:
@@ -528,6 +674,9 @@ class LayerCompsPanel(GimpUi.Dialog):
             detail += f"; {plan.unmatched} recorded layers no longer exist"
         self._set_status(detail + ".")
 
+        core.set_active(self.document, name)
+        write_document(self.image, self.document)
+
     def run(self):
         Gtk.Window.present(self)
         Gtk.main()
@@ -594,11 +743,58 @@ def run_apply(procedure, config, data):
             restore_positions=config.get_property("restore-positions"),
             hide_unrecorded=config.get_property("hide-unrecorded"),
         )
+        core.set_active(document, name)
+        write_document(image, document)
         return _result(procedure, Gimp.PDBStatusType.SUCCESS)
     except Exception:
         message = traceback.format_exc()
         _notify(config, message)
         return _result(procedure, Gimp.PDBStatusType.EXECUTION_ERROR, message)
+
+
+def cycle_comp(image, step):
+    """Apply the comp *step* places after the active one; return its name."""
+    document, error = read_document(image)
+    if error:
+        return None, error
+
+    name = core.next_comp_name(document, step)
+    if name is None:
+        return None, "No comps stored in this image."
+
+    comp = core.find_comp(document, name)
+    prefs = load_prefs()
+    apply_comp_to_image(
+        image,
+        comp,
+        restore_positions=bool(prefs.get("restore_positions", True)),
+        hide_unrecorded=bool(prefs.get("hide_unrecorded", False)),
+    )
+    core.set_active(document, name)
+    write_document(image, document)
+    return name, None
+
+
+def _run_cycle(procedure, config, step):
+    image = config.get_property("image")
+    try:
+        _name, error = cycle_comp(image, step)
+        if error:
+            _notify(config, error)
+            return _result(procedure, Gimp.PDBStatusType.EXECUTION_ERROR, error)
+        return _result(procedure, Gimp.PDBStatusType.SUCCESS)
+    except Exception:
+        message = traceback.format_exc()
+        _notify(config, message)
+        return _result(procedure, Gimp.PDBStatusType.EXECUTION_ERROR, message)
+
+
+def run_next(procedure, config, data):
+    return _run_cycle(procedure, config, 1)
+
+
+def run_prev(procedure, config, data):
+    return _run_cycle(procedure, config, -1)
 
 
 def run_delete(procedure, config, data):
@@ -670,11 +866,14 @@ def run_export(procedure, config, data):
 
 RUNNERS = {
     PROC_PANEL: run_panel,
+    PROC_PANEL_WINDOW: run_panel,
     PROC_CREATE: run_create,
     PROC_APPLY: run_apply,
     PROC_DELETE: run_delete,
     PROC_LIST: run_list,
     PROC_EXPORT: run_export,
+    PROC_NEXT: run_next,
+    PROC_PREV: run_prev,
 }
 
 
@@ -708,16 +907,19 @@ class LayerComps(Gimp.PlugIn):
             GObject.ParamFlags.READWRITE,
         )
 
-        if name == PROC_PANEL:
-            procedure.set_menu_label("Layer _Comps...")
+        if name in (PROC_PANEL, PROC_PANEL_WINDOW):
+            if name == PROC_PANEL:
+                procedure.set_menu_label("_Panel...")
+                procedure.add_menu_path("<Image>/Filters/Layer Comps/Panel")
+            else:
+                procedure.set_menu_label("Layer _Comps")
+                procedure.add_menu_path("<Image>/Windows/Layer Comps")
             procedure.set_documentation(
                 "Named snapshots of layer visibility, opacity and position",
                 "Open the Layer Comps panel for this image. Comps are stored "
                 "inside the .xcf and can be applied at any time.",
                 "",
             )
-            procedure.add_menu_path("<Image>/Filters/Layer Comps")
-            procedure.add_menu_path("<Image>/Windows/Layer Comps")
             procedure.add_image_argument(
                 "image",
                 "Image",
@@ -728,7 +930,7 @@ class LayerComps(Gimp.PlugIn):
             return procedure
 
         procedure.set_documentation(
-            name,
+            "Layer Comps",
             "Layer comps scripting helper",
             "",
         )
@@ -796,6 +998,12 @@ class LayerComps(Gimp.PlugIn):
                 None,
                 GObject.ParamFlags.READWRITE,
             )
+        elif name == PROC_NEXT:
+            procedure.set_menu_label("Next _Comp")
+            procedure.add_menu_path("<Image>/Filters/Layer Comps/Next Comp")
+        elif name == PROC_PREV:
+            procedure.set_menu_label("Pre_vious Comp")
+            procedure.add_menu_path("<Image>/Filters/Layer Comps/Previous Comp")
 
         return procedure
 

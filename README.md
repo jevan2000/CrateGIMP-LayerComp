@@ -41,9 +41,23 @@ Built and verified against **GIMP 3.2.8** (libgimp ABI 3.0, Python-Fu).
 - **Restore layer positions** — optional, for comps that change artwork placement.
 - **Hide layers this comp does not mention** — optional, for client review so late additions
   never sneak into an approved view.
+- **Next / Previous Comp** — flip comps from the menu or a keyboard shortcut, without focusing
+  the panel.
+- **Palette behaviour** — remembers its position and size per user, optional *Keep on top of
+  GIMP*, no taskbar entry.
 - **Same-named layers are safe** — matching uses a name path plus an occurrence index, so two
   layers both called "Logo" resolve correctly.
-- **Scriptable** — six PDB procedures, including JSON export for pipelines.
+- **Scriptable** — nine PDB procedures, including JSON export for pipelines.
+
+### Can it be a dockable dialog?
+
+Not in GIMP 3.2. GIMP 3 removed the plug-in dockable API: `libgimp` 3.0 no longer ships any
+dockable class, and the upstream request ([issue #10306](https://gitlab.gnome.org/GNOME/gimp/-/issues/10306))
+is still open. Only GIMP's own C dialogs can be dragged into a dock.
+
+This plug-in therefore behaves as close to a docked palette as the platform allows: it is a
+floating, non-modal window that stays with its image, remembers where you left it, can be pinned
+on top, and can be driven entirely from **Next Comp / Previous Comp** shortcuts.
 
 ## Install
 
@@ -75,20 +89,24 @@ GIMP 3.2 or newer with Python-Fu support (the official Windows builds bundle it)
      layer_comps_core.py
    ```
 
-3. Restart GIMP. Open **Filters > Layer Comps...** (also under **Windows > Layer Comps**).
+3. Restart GIMP. Open **Filters > Layer Comps > Panel...** (also **Windows > Layer Comps**).
 
-> **Note:** GIMP 3 only exposes true dockable dialogs to C plug-ins. Layer Comps is a
-> floating, non-modal window: it stays open while you edit, but cannot be dragged into a
-> dock. Everything else behaves like Photoshop's panel.
+> **Note:** GIMP 3 does not expose dockable dialogs to plug-ins, so Layer Comps is a floating,
+> non-modal palette. It remembers its position and size, can be pinned on top, and does not appear
+> in the taskbar. See [Can it be a dockable dialog?](#can-it-be-a-dockable-dialog).
 
 ## Use
 
 1. Arrange the document: visibility, opacity and position.
-2. Open **Filters > Layer Comps...**.
+2. Open **Filters > Layer Comps > Panel...**.
 3. Click **New from Current** and name it (e.g. "Hero").
 4. Change the document, create more comps.
 5. Select a comp and **Apply Selected Comp** (or double-click the row) to restore it.
 6. Keep editing, then **Update** to re-capture the selected comp.
+
+To flip comps without the panel, use **Filters > Layer Comps > Next Comp / Previous Comp**.
+Assign them shortcuts in **Edit > Keyboard Shortcuts** (search "Layer Comp") — for example
+`F7` / `F8`.
 
 Options in the panel:
 
@@ -96,17 +114,21 @@ Options in the panel:
 |---|---|
 | Restore layer positions | Move layers back to the x/y offsets saved in the comp |
 | Hide layers this comp does not mention | Hide anything added after the comp was captured |
+| Keep on top of GIMP | Pin the panel above the image window, like a docked palette |
 
 ## Scripting (PDB)
 
 | Procedure | Arguments | Purpose |
 |---|---|---|
 | `python-fu-layer-comps` | run-mode, image | Open the panel |
+| `python-fu-layer-comps-window` | run-mode, image | Open the panel (Windows menu entry) |
 | `python-fu-layer-comps-create` | run-mode, image, name, overwrite | Snapshot current state |
 | `python-fu-layer-comps-apply` | run-mode, image, name, restore-positions, hide-unrecorded | Restore a comp |
 | `python-fu-layer-comps-delete` | run-mode, image, name | Delete a comp |
 | `python-fu-layer-comps-list` | run-mode, image → JSON string | Names, for batch pipelines |
 | `python-fu-layer-comps-export` | run-mode, image, file | Write the comps document as JSON |
+| `python-fu-layer-comps-next` | run-mode, image | Apply the next comp (wraps) |
+| `python-fu-layer-comps-prev` | run-mode, image | Apply the previous comp (wraps) |
 
 Python-Fu console example:
 
@@ -126,6 +148,7 @@ Comps live in one persistent image parasite, `gimp-layer-comps`, as UTF-8 JSON:
 ```json
 {
   "version": 1,
+  "active": "Hero",
   "comps": [
     {
       "name": "Hero",
@@ -146,7 +169,11 @@ Comps live in one persistent image parasite, `gimp-layer-comps`, as UTF-8 JSON:
 ```
 
 `path` is the chain of layer names; `occ` disambiguates same-named siblings. A comp survives
-layer reordering, and reports layers that were deleted since it was captured.
+layer reordering, and reports layers that were deleted since it was captured. `active` is the
+last comp applied, so Next/Previous can continue from it.
+
+Panel position, size and toggles are stored per user in
+`layer-comps-prefs.json` under GIMP's profile directory — not in the image.
 
 ## Compatibility and limits
 
@@ -177,7 +204,7 @@ procedure, and proves comps survive an XCF save/reload:
   -b "exec(open('live_check.py').read())"
 ```
 
-Current status: **21/21 unit tests** and **25/25 live checks** pass.
+Current status: **27/27 unit tests** and **36/36 live checks** pass.
 
 Repository layout:
 

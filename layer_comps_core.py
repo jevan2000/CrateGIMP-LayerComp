@@ -334,6 +334,8 @@ def remove_comp(document: dict[str, Any], name: str) -> bool:
     for index, comp in enumerate(document.get("comps", [])):
         if comp.get("name") == name:
             del document["comps"][index]
+            if document.get("active") == name:
+                document.pop("active", None)
             return True
     return False
 
@@ -357,6 +359,8 @@ def rename_comp(
         return False, f"A comp named '{clash}' already exists."
 
     comp["name"] = new
+    if document.get("active") == old:
+        document["active"] = new
     return True, None
 
 
@@ -371,3 +375,30 @@ def move_comp(document: dict[str, Any], name: str, delta: int) -> bool:
             comps.insert(target, comps.pop(index))
             return True
     return False
+
+
+def set_active(document: dict[str, Any], name: str) -> bool:
+    """Remember which comp was applied last (used by Next/Previous)."""
+    if find_comp(document, name) is None:
+        return False
+    document["active"] = name
+    return True
+
+
+def next_comp_name(document: dict[str, Any], step: int = 1) -> str | None:
+    """Name of the comp *step* places after the active one, wrapping.
+
+    With no active comp, ``step=1`` starts at the first comp and ``step=-1``
+    at the last, which is what a fresh Next/Previous should do.
+    """
+    names = comp_names(document)
+    if not names:
+        return None
+
+    active = document.get("active")
+    if active in names:
+        index = (names.index(active) + step) % len(names)
+    else:
+        index = 0 if step >= 0 else len(names) - 1
+    return names[index]
+
